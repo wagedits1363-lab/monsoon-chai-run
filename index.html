@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#071b24">
+<title>Monsoon Chai Run</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#071b24;font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif}
+#game{display:block;width:100vw;height:100dvh;touch-action:none}
+#hud{position:fixed;inset:0;pointer-events:none;color:#fff}
+.top{display:flex;justify-content:space-between;gap:8px;padding:12px}
+.pill{background:#071923d9;border:1px solid #9bd5d477;border-radius:14px;padding:8px 12px;box-shadow:0 4px 18px #0005;backdrop-filter:blur(6px);font-weight:800;text-shadow:0 2px 4px #000}
+.pill small{display:block;font-size:10px;letter-spacing:1px;color:#9dd9d7}
+#chaiWrap{position:absolute;top:76px;left:12px;width:min(170px,40vw);height:9px;background:#152b31;border:1px solid #b8e5d8;border-radius:99px;overflow:hidden}
+#chai{height:100%;width:100%;background:linear-gradient(90deg,#f4b942,#e87835);transition:width .15s}
+#message{position:absolute;left:50%;top:43%;transform:translate(-50%,-50%);text-align:center;width:min(90vw,520px);font-weight:900;font-size:clamp(25px,6vw,48px);line-height:1.05;text-shadow:0 4px 0 #12252b,0 8px 24px #000;display:none}
+#message span{display:block;font-size:15px;font-weight:600;margin-top:12px;line-height:1.5}
+#start{position:absolute;left:50%;top:56%;transform:translate(-50%,-50%);pointer-events:auto;border:0;border-radius:999px;padding:14px 26px;background:linear-gradient(135deg,#ffc857,#e88732);color:#1c2020;font-weight:1000;font-size:17px;box-shadow:0 7px 0 #9a4c20,0 12px 24px #0008}
+#controls{position:absolute;bottom:20px;left:0;right:0;display:flex;justify-content:space-between;padding:0 22px;pointer-events:auto}
+.control{width:68px;height:68px;border-radius:50%;border:2px solid #d9ffffaa;background:#09242dcc;color:#fff;font-size:28px;font-weight:900;box-shadow:0 5px 16px #0008;touch-action:none}
+#hint{position:absolute;bottom:100px;left:0;right:0;text-align:center;color:#d6f2ee;font-size:12px;text-shadow:0 2px 5px #000}
+@media(min-width:800px){#controls{max-width:520px;left:50%;right:auto;width:100%;transform:translateX(-50%)}}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud">
+ <div class="top">
+  <div class="pill"><small>SCORE</small><b id="score">0</b></div>
+  <div class="pill"><small>TIME</small><b id="time">60</b>s</div>
+  <div class="pill"><small>TIPS</small>₹<b id="tips">0</b></div>
+ </div>
+ <div id="chaiWrap"><div id="chai"></div></div>
+ <div id="message"></div>
+ <button id="start">START DELIVERY</button>
+ <div id="hint">Dodge traffic & potholes • Keep the chai safe!</div>
+ <div id="controls"><button class="control" id="left" aria-label="Move left">←</button><button class="control" id="right" aria-label="Move right">→</button></div>
+</div>
+<script>
+(()=>{
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const scoreEl=document.getElementById('score'),timeEl=document.getElementById('time'),tipsEl=document.getElementById('tips'),chaiEl=document.getElementById('chai'),msg=document.getElementById('message'),startBtn=document.getElementById('start');
+let W=480,H=700,dpr=1,last=0,playing=false,ended=false,score=0,tips=0,time=60,chai=100,playerLane=0,objects=[],rain=[],roadOffset=0,spawn=0,shake=0;
+const lanes=[-.62,0,.62];
+function resize(){dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;canvas.width=Math.round(W*dpr);canvas.height=Math.round(H*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);rain=Array.from({length:55},()=>({x:Math.random()*W,y:Math.random()*H,l:8+Math.random()*17,s:3+Math.random()*6}));}
+addEventListener('resize',resize);resize();
+function project(z,lane=0){const horizon=H*.30;let p=1-z;let y=horizon+p*(H*.78);let half= W*(.07+p*.46);let x=W/2+lane*half*.72;return{x,y,half,p};}
+function roundRect(x,y,w,h,r,fill,stroke){ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=2;ctx.stroke();}}
+function drawCity(){
+ const sky=ctx.createLinearGradient(0,0,0,H*.55);sky.addColorStop(0,'#183d50');sky.addColorStop(1,'#8aa6a0');ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
+ // distant skyline
+ for(let i=0;i<12;i++){let bw=W/9+((i*37)%27),x=(i*W/9)-20,h=H*(.13+((i*17)%19)/100);ctx.fillStyle=['#29434a','#35535a','#405b5e'][i%3];ctx.fillRect(x,H*.30-h,bw,h);ctx.fillStyle='#e7c77b66';for(let yy=H*.30-h+10;yy<H*.29;yy+=17)for(let xx=x+8;xx<x+bw-5;xx+=14)ctx.fillRect(xx,yy,5,7);}
+ // road side buildings with perspective
+ for(let side of [-1,1])for(let i=0;i<5;i++){let z=((i/5+roadOffset*.15)%1),p=1-z,y=H*.30+p*H*.30,x=W/2+side*(W*.13+p*W*.48),scale=.25+p*.95,bw=(W*.12)*scale,bh=(H*.25)*scale;
+ ctx.fillStyle=['#7d6655','#6d7b78','#9a775c','#566c6c'][i%4];ctx.fillRect(x-side*bw/2,y-bh,bw,bh);ctx.fillStyle='#283d40';ctx.fillRect(x-side*bw/2,y-bh,bw,5*scale);
+ for(let wy=y-bh+12*scale;wy<y-10*scale;wy+=20*scale)for(let wx=x-side*bw/2+8*scale;wx<x+side*bw/2-5*scale;wx+=17*scale){ctx.fillStyle='#f4d58b';ctx.fillRect(wx,wy,7*scale,9*scale);}
+ if(i%2===0){ctx.fillStyle='#c95e36';ctx.fillRect(x-side*bw/2,y-bh*.42,bw,12*scale);ctx.fillStyle='#fff1c5';ctx.font=`bold ${Math.max(5,7*scale)}px sans-serif`;ctx.textAlign='center';ctx.fillText(i%4===0?'CHAI':'HOTEL',x,y-bh*.42+9*scale);}
+ }
+ // road
+ ctx.fillStyle='#26383b';ctx.beginPath();ctx.moveTo(W*.37,H*.30);ctx.lineTo(W*.63,H*.30);ctx.lineTo(W*1.12,H);ctx.lineTo(-W*.12,H);ctx.closePath();ctx.fill();
+ ctx.fillStyle='#60716c';ctx.beginPath();ctx.moveTo(W*.34,H*.30);ctx.lineTo(W*.37,H*.30);ctx.lineTo(-W*.12,H);ctx.lineTo(-W*.2,H);ctx.fill();ctx.beginPath();ctx.moveTo(W*.63,H*.30);ctx.lineTo(W*.66,H*.30);ctx.lineTo(W*1.2,H);ctx.lineTo(W*1.12,H);ctx.fill();
+ // lane dividers and road shine
+ for(let i=0;i<14;i++){let z=((i/14+roadOffset)%1),a=project(z,-.32),b=project(z,.32);ctx.strokeStyle='#d7d4b877';ctx.lineWidth=1+z*3;ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();}
+ for(let i=0;i<9;i++){let z=((i/9+roadOffset*.8)%1),q=project(z);ctx.fillStyle='#a7d0cb22';ctx.beginPath();ctx.ellipse(q.x,q.y+12*z,W*(.015+z*.06),2+z*7,0,0,Math.PI*2);ctx.fill();}
+}
+function drawScooter(){
+ const q=project(.93,lanes[playerLane]);let x=q.x,y=H*.82,s=Math.min(W/400,1.3);
+ ctx.save();ctx.translate(x,y);ctx.scale(s,s);
+ // shadow
+ ctx.fillStyle='#0007';ctx.beginPath();ctx.ellipse(0,17,34,10,0,0,Math.PI*2);ctx.fill();
+ ctx.fillStyle='#101719';ctx.beginPath();ctx.ellipse(-19,7,9,16,0,0,Math.PI*2);ctx.ellipse(19,7,9,16,0,0,Math.PI*2);ctx.fill();
+ ctx.fillStyle='#e7a33d';ctx.beginPath();ctx.moveTo(-25,-12);ctx.quadraticCurveTo(-18,-37,0,-35);ctx.quadraticCurveTo(24,-33,26,-8);ctx.lineTo(18,4);ctx.lineTo(-17,4);ctx.closePath();ctx.fill();
+ ctx.fillStyle='#23363b';ctx.fillRect(-12,-39,24,8);ctx.fillStyle='#f6e7bf';ctx.fillRect(-7,-26,14,5);
+ // rider
+ ctx.fillStyle='#273c48';ctx.beginPath();ctx.roundRect(-13,-62,26,28,8);ctx.fill();ctx.fillStyle='#d99a6d';ctx.beginPath();ctx.arc(0,-72,12,0,Math.PI*2);ctx.fill();ctx.fillStyle='#17262c';ctx.beginPath();ctx.arc(0,-77,13,Math.PI,Math.PI*2);ctx.fill();
+ // chai carrier
+ roundRect(20,-45,17,22,4,'#d6a34b','#fff1c2');
+ ctx.restore();
+}
+function spawnObject(){let lane=Math.floor(Math.random()*3),kind=Math.random()<.27?'pothole':'car';objects.push({lane,z:0,kind,color:['#d95d39','#e0bd66','#4b9a9b'][Math.floor(Math.random()*3)],hit:false});}
+function drawObject(o){let q=project(o.z,lanes[o.lane]),s=.25+o.z*1.15;if(o.kind==='pothole'){ctx.fillStyle='#111c20';ctx.beginPath();ctx.ellipse(q.x,q.y,12*s,5*s,0,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#85908a';ctx.lineWidth=2*s;ctx.stroke();}else{let w=29*s,h=42*s;roundRect(q.x-w/2,q.y-h,w,h,5*s,o.color,'#14272c');ctx.fillStyle='#b7d7d3';ctx.fillRect(q.x-w*.34,q.y-h*.78,w*.68,h*.25);ctx.fillStyle='#111';ctx.fillRect(q.x-w*.42,q.y-h*.18,7*s,8*s);ctx.fillRect(q.x+w*.18,q.y-h*.18,7*s,8*s);}}
+function drawRain(dt){ctx.strokeStyle='#c7e8e7a0';ctx.lineWidth=1;for(let r of rain){ctx.beginPath();ctx.moveTo(r.x,r.y);ctx.lineTo(r.x-4,r.y+r.l);ctx.stroke();r.y+=r.s*dt*.07;r.x-=r.s*dt*.012;if(r.y>H){r.y=-20;r.x=Math.random()*W;}}}
+function draw(dt){ctx.clearRect(0,0,W,H);drawCity();for(let o of objects)drawObject(o);drawScooter();drawRain(dt);if(shake>0){shake=Math.max(0,shake-dt*.04);}}
+function update(dt){if(!playing)return;time-=dt/1000;roadOffset=(roadOffset+dt*.00022)%1;spawn+=dt;if(spawn>850){spawn=0;spawnObject();}
+ for(let o of objects){o.z+=dt*.00022*(1+(60-time)*.003);if(!o.hit&&o.z>.83&&o.z<.98&&o.lane===playerLane){o.hit=true;chai-=o.kind==='car'?24:15;score=Math.max(0,score-5);shake=1;if(chai<=0)finish(false);}if(o.z>1.08&&!o.hit){score+=10;if(o.kind==='car')tips+=5;o.hit=true;}}
+ objects=objects.filter(o=>o.z<1.12);if(time<=0)finish(true);
+ scoreEl.textContent=score;tipsEl.textContent=tips;timeEl.textContent=Math.max(0,Math.ceil(time));chaiEl.style.width=Math.max(0,chai)+'%';
+}
+function finish(won){playing=false;ended=true;msg.style.display='block';msg.innerHTML=won?'DELIVERY COMPLETE! 🏆':'CHAI SPILLED!<span>Try again and deliver more cups.</span>';if(won)msg.innerHTML+=`<span>Final score: ${score} • Tips earned: ₹${tips}</span>`;startBtn.textContent='PLAY AGAIN';startBtn.style.display='block';}
+function start(){score=0;tips=0;time=60;chai=100;playerLane=1;objects=[];spawn=0;roadOffset=0;playing=true;ended=false;msg.style.display='none';startBtn.style.display='none';scoreEl.textContent='0';tipsEl.textContent='0';timeEl.textContent='60';chaiEl.style.width='100%';}
+function move(d){if(playing)playerLane=Math.max(0,Math.min(2,playerLane+d));}
+document.getElementById('left').addEventListener('pointerdown',e=>{e.preventDefault();move(-1)});document.getElementById('right').addEventListener('pointerdown',e=>{e.preventDefault();move(1)});
+addEventListener('keydown',e=>{if(e.key==='ArrowLeft'||e.key.toLowerCase()==='a')move(-1);if(e.key==='ArrowRight'||e.key.toLowerCase()==='d')move(1);if((e.key==='Enter'||e.key===' ')&&!playing)start();});
+startBtn.addEventListener('click',start);
+function loop(t){let dt=Math.min(40,t-last||16);last=t;update(dt);draw(dt);requestAnimationFrame(loop);}requestAnimationFrame(loop);
+})();
+</script>
+</body></html>
